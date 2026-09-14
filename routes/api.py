@@ -347,7 +347,7 @@ def api_images():
 # OTA update check
 # ---------------------------------------------------------------------------
 
-_github_cache = {'tag': None, 'assets': {}, 'last_updated': 0}
+_github_cache = {'tag': None, 'assets': {}, 'assets_bin': {}, 'last_updated': 0}
 
 
 def _update_github_cache():
@@ -367,18 +367,27 @@ def _update_github_cache():
             data   = r.json()
             tag    = data.get("tag_name", "").strip().lstrip('v')
             assets = {}
+            assets_bin = {}
             for asset in data.get("assets", []):
                 name = asset.get("name", "")
                 if name.endswith(".zip"):
                     hp = name[:-4]; assets[hp] = asset.get("browser_download_url")
                     if '-' in hp: assets[hp.split('-', 1)[0]] = assets[hp]
-            _github_cache.update({'tag': tag, 'assets': assets, 'last_updated': now})
+                elif name.endswith(".bin"):
+                    # Compiled Arduino/PlatformIO firmware images, named
+                    # <hw_profile>.bin (e.g. XIAO-EE04-7in3.bin) — separate
+                    # namespace from the legacy per-file .zip releases so a
+                    # device can request the format it actually understands.
+                    hp = name[:-4]; assets_bin[hp] = asset.get("browser_download_url")
+                    if '-' in hp: assets_bin[hp.split('-', 1)[0]] = assets_bin[hp]
+            _github_cache.update({'tag': tag, 'assets': assets, 'assets_bin': assets_bin,
+                                   'last_updated': now})
             logger.info(f"GitHub Releases cache updated: {tag}")
     except Exception as e:
         logger.error(f"GitHub Releases API error: {e}")
 
 
-def _get_update_url(hw_profile, current_version):
+def _get_update_url(hw_profile, current_version, kind='zip'):
     try:
         _update_github_cache()
         tag = _github_cache['tag']
@@ -386,7 +395,7 @@ def _get_update_url(hw_profile, current_version):
             try: return tuple(int(x) for x in v.split('.')[:3])
             except Exception: return (0, 0, 0)
         if tag and pv(tag) > pv(current_version):
-            assets = _github_cache['assets']
+            assets = _github_cache['assets_bin'] if kind == 'bin' else _github_cache['assets']
             url = assets.get(hw_profile)
             if url is None:
                 # Release zips are named after the firmware repo's board dirs
@@ -407,6 +416,12 @@ def _get_update_url(hw_profile, current_version):
 def api_update():
     hw      = request.args.get('hw', '').strip()
     version = request.args.get('version', '').strip()
+    # 'zip' (default) = legacy MicroPython per-file release; 'bin' = compiled
+    # Arduino/PlatformIO firmware image for the C++ rewrite. Kept as a query
+    # param rather than a new route so both firmware generations hit the
+    # same version-check/GitHub-cache logic.
+    kind    = request.args.get('kind', 'zip').strip().lower()
+    if kind not in ('zip', 'bin'): kind = 'zip'
     if not hw: return "Missing hw profile parameter", 400
 
     # Persist hw_profile so screen-type is known for artifact selection;
@@ -438,7 +453,7 @@ def api_update():
                     state.setdefault('device_ips', {})[mac] = _caller_ip()
                     save_state(state)
 
-    url = _get_update_url(hw, version)
+    url = _get_update_url(hw, version, kind=kind)
     return (url, 200) if url else ("", 204)
 
 
