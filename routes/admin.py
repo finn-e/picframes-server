@@ -723,7 +723,7 @@ def settings_default_playlist():
 # ---------------------------------------------------------------------------
 
 def _require_admin():
-    if not session.get('is_admin', session.get('authenticated')):
+    if not session.get('authenticated') or not session.get('is_admin'):
         return jsonify({'ok': False, 'error': 'Forbidden'}), 403
     return None
 

@@ -142,6 +142,8 @@ def serve_image(filename):
 
 @ui_bp.route('/')
 def index():
+    if not session.get('authenticated'):
+        return redirect(url_for('ui.login'))
     from flask import current_app
     config    = load_config()
     state     = load_state()
@@ -235,11 +237,11 @@ def index():
     device_macs = [dev['mac'].lower() for dev in config.get('devices', []) if dev.get('mac')]
     device_battery = get_latest_battery(device_macs)
 
-    user_row = get_user_by_username(session.get('username', 'admin'))
+    user_row = get_user_by_username(session.get('username', ''))
     friend_code = user_row.get('friend_code', '') if user_row else ''
     current_user = {
-        'username': session.get('username', 'admin'),
-        'is_admin': session.get('is_admin', True),
+        'username': session.get('username', ''),
+        'is_admin': bool(session.get('is_admin', False)),
         'user_id':  session.get('user_id'),
         'friend_code': friend_code,
     }

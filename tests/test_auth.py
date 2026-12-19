@@ -75,3 +75,19 @@ def test_update_endpoint_is_deliberately_tokenless(client):
 def test_update_without_hw_is_400(client):
     r = client.get('/api/update')
     assert r.status_code == 400
+
+
+def test_dashboard_requires_login(client):
+    r = client.get('/')
+    assert r.status_code == 302 and '/login' in r.headers.get('Location', '')
+
+
+def test_originals_and_images_require_login(client):
+    for path in ('/originals/foo.jpg', '/images/foo_l.bmp'):
+        r = client.get(path)
+        assert r.status_code == 302 and '/login' in r.headers.get('Location', '')
+
+
+def test_dashboard_allows_authenticated_user(auth_client):
+    r = auth_client.get('/')
+    assert r.status_code == 200

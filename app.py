@@ -42,10 +42,7 @@ def create_app():
         )
         if (path.startswith('/api/')
                 or path.startswith('/static/')
-                or path.startswith('/originals/')
-                or path.startswith('/images/')
                 or path == '/login'
-                or path == '/'
                 or path in deprecated_open):
             return None
         if not session.get('authenticated'):
