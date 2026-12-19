@@ -493,6 +493,10 @@ def _daily_config_inner():
         state.setdefault('device_ips', {})[mac]   = _caller_ip()
         save_state(state)
 
+    owner_row = db.get_user_by_id(owner_id)
+    owner_username = owner_row['username'] if owner_row else ''
+    playlist_name = db.get_playlist_name(pid) if pid is not None else ''
+
     return jsonify({
         'orientation':       orientation,
         'sleep_interval':    sleep_interval,
@@ -502,6 +506,9 @@ def _daily_config_inner():
         'landscape_flipped': bool(dev_cfg.get('flip_l', False)),
         'portrait_flipped':  bool(dev_cfg.get('flip_p', False)),
         'debug':             bool(dev_cfg.get('debug', False)),
+        'device_name':       dev_cfg.get('name', mac),
+        'owner_username':    owner_username,
+        'playlist_name':     playlist_name,
     })
 
 

@@ -50,6 +50,8 @@ def test_registered_device_with_valid_token_gets_200(client):
     assert r.status_code == 200
     body = r.get_json()
     assert 'daily_zip_version' in body and 'images' in body
+    assert 'device_name' in body and 'owner_username' in body and 'playlist_name' in body
+    assert body['owner_username'] == 'admin'
 
 
 def test_reregister_with_token_as_password_keeps_owner(client):

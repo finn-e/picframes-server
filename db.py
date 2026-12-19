@@ -391,6 +391,36 @@ def get_user_by_username(username):
         return None
 
 
+def get_user_by_id(user_id):
+    if user_id is None:
+        return None
+    try:
+        with managed_db() as conn:
+            row = conn.execute(
+                "SELECT id, username, is_admin, friend_code FROM users WHERE id=?",
+                (user_id,),
+            ).fetchone()
+            return dict(row) if row else None
+    except Exception as e:
+        logger.error(f"get_user_by_id({user_id}): {e}")
+        return None
+
+
+def get_playlist_name(playlist_id):
+    if playlist_id is None:
+        return ''
+    try:
+        with managed_db() as conn:
+            row = conn.execute(
+                "SELECT name FROM playlists WHERE id=?",
+                (playlist_id,),
+            ).fetchone()
+            return row['name'] if row else ''
+    except Exception as e:
+        logger.error(f"get_playlist_name({playlist_id}): {e}")
+        return ''
+
+
 def check_user_password(username, password):
     from werkzeug.security import check_password_hash
     user = get_user_by_username(username)
