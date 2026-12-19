@@ -407,6 +407,8 @@
                         {% if _moniker %}<span style="font-size:0.78rem; color:var(--muted);">{{ _moniker }}</span>{% endif %}
                         {% if _ratio %}<span style="font-size:0.78rem; color:var(--muted);">{{ _ratio }}</span>{% endif %}
                         <span style="font-size:0.78rem; color:var(--muted);">FW: {{ dev.fw_version or 'unknown' }}</span>
+                        {% set _batt = device_battery.get(dev.mac.lower()) %}
+                        {% if _batt %}<span style="font-size:0.78rem; color:var(--muted);" title="Last reported battery level">🔋 {{ _batt.pct }}%</span>{% endif %}
                         <span style="margin-left:auto; display:flex; gap:0.3rem; align-items:center;">
                             <button type="button" class="btn btn-sm" style="font-size:0.78rem;" onclick="repairDevice('{{ dev.mac }}')">Re-pair</button>
                             <button type="button" class="btn btn-danger btn-sm" onclick="removeDevice(this, '{{ dev.mac }}')">✕</button>
