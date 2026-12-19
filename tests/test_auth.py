@@ -88,6 +88,6 @@ def test_originals_and_images_require_login(client):
         assert r.status_code == 302 and '/login' in r.headers.get('Location', '')
 
 
-def test_dashboard_allows_authenticated_user(auth_client):
-    r = auth_client.get('/')
+def test_dashboard_allows_authenticated_user(logged_in):
+    r = logged_in.get('/')
     assert r.status_code == 200
