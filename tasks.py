@@ -46,8 +46,9 @@ if _CELERY_AVAILABLE and celery_app is not None:
         """Build and cache the per-device zip for a given MAC address."""
         try:
             from image.zip import serve_cached_or_build
+            from image.constants import screen_size_for_profile
             from db import (get_db, get_device_playlist_id, get_device_active_entries,
-                            get_playlist_settings, load_enabled, screen_size_for_profile)
+                            get_playlist_settings, load_enabled)
             conn = get_db()
             row = conn.execute("SELECT * FROM devices WHERE mac=?", (mac,)).fetchone()
             conn.close()
