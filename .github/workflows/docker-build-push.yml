@@ -15,6 +15,22 @@ jobs:
   # ------------------------------------------------------------------
   test:
     runs-on: ubuntu-latest
+    # Redis: without a reachable broker the Celery calls in the upload tests retry for a long
+    # time. Postgres: the suite runs once on SQLite and once on PostgreSQL.
+    services:
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: dev
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-retries 30
+    env:
+      REDIS_URL: redis://localhost:6379/0
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -36,8 +52,13 @@ jobs:
         env:
           PYO3_USE_ABI3_FORWARD_COMPATIBILITY: "1"
 
-      - name: Run pytest
+      - name: Run pytest (SQLite)
         run: pytest -v
+
+      - name: Run pytest (PostgreSQL)
+        run: pytest -v
+        env:
+          PICFRAMES_TEST_DATABASE_URL: postgresql://postgres:dev@localhost:5432/postgres
 
   # ------------------------------------------------------------------
   # Version is derived from Conventional Commits since the last v* tag
