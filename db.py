@@ -30,7 +30,7 @@ for _d in (SHARE_DIR, ORIGINALS_DIR, IMAGES_DIR, ZIPS_DIR, CONFIG_DIR):
 DB_PATH = os.path.join(CONFIG_DIR, 'picframes.db')
 
 _legacy = os.path.join(SHARE_DIR, 'picframes.db')
-if not os.path.exists(DB_PATH) and os.path.exists(_legacy):
+if not os.environ.get('DATABASE_URL') and not os.path.exists(DB_PATH) and os.path.exists(_legacy):
     try:
         import shutil
         shutil.copy2(_legacy, DB_PATH)
