@@ -24,6 +24,7 @@ from db import (
     get_global_setting, trigger_redownload, state_lock, IMAGES_DIR,
     record_battery, get_battery_history,
     update_device_hw_profile, update_device_fw_version, get_device_owner_id,
+    delete_device, is_pending_device_reset, clear_pending_device_reset,
     # Entry-based helpers
     get_device_active_entries, get_playlist_entry,
 )
@@ -67,6 +68,9 @@ def _require_device(source):
     if not token or not hmac.compare_digest(token, _device_token_for(mac)):
         logger.warning(f"{source}: invalid device token for {mac}")
         return None, None, None, (jsonify({'error': 'invalid token'}), 403)
+    if is_pending_device_reset(mac):
+        logger.info(f"{source}: delivering pending factory reset to {mac}")
+        return None, None, None, (jsonify({'error': 'device_deleted', 'factory_reset': True}), 410)
     owner_id = get_device_owner_id(mac)
     if owner_id is None:
         logger.warning(f"{source}: unregistered device {mac}")
@@ -175,12 +179,19 @@ def api_register():
             return jsonify({'error': 'invalid credentials'}), 403
         creds_verified = True
     else:
+        if is_pending_device_reset(mac):
+            logger.info(f"/api/register: delivering pending factory reset to {mac}")
+            return jsonify({'error': 'device_deleted', 'factory_reset': True}), 410
         creds_verified = False
 
     # Ownership: an existing device only moves to the claimed username when
     # real user credentials were verified. A token-authenticated re-register
     # must never change (or duplicate) ownership based on the stored username.
+    if creds_verified:
+        clear_pending_device_reset(mac)
     owner_id = get_device_owner_id(mac)
+    if not creds_verified and owner_id is None:
+        return jsonify({'error': 'not registered'}), 403
     if username and (creds_verified or owner_id is None):
         user = get_user_by_username(username)
         if user:
@@ -306,6 +317,26 @@ def queue_image_api():
             state['redownload'][source.lower()] = True
         save_state(state)
     return jsonify({'ok': True, 'action': action, 'queued_image': state['queued_image']})
+
+
+# ---------------------------------------------------------------------------
+# Deregistration (frame factory reset / ACK of server-queued reset)
+# ---------------------------------------------------------------------------
+
+@api_bp.route('/deregister', methods=['POST'])
+def api_deregister():
+    mac   = _get_mac()
+    token = (request.headers.get('X-Device-Token', '') or '').strip()
+    if not mac:
+        return jsonify({'error': 'mac required'}), 400
+    if not token or not hmac.compare_digest(token, _device_token_for(mac)):
+        logger.warning(f"/deregister: invalid device token for {mac}")
+        return jsonify({'error': 'invalid token'}), 403
+    removed = delete_device(mac, queue_reset=False)
+    clear_pending_device_reset(mac)
+    invalidate_device_zip(mac)
+    logger.info(f"/deregister: {mac} removed={removed}")
+    return jsonify({'ok': True, 'removed': removed})
 
 
 # ---------------------------------------------------------------------------

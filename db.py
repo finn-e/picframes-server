@@ -189,6 +189,11 @@ def init_db():
         c.execute("""CREATE INDEX IF NOT EXISTS idx_battery_mac_ts
             ON battery_history (mac, ts)""")
 
+        # Pending remote factory-reset signals (queued when a frame is deleted on the web UI)
+        c.execute("""CREATE TABLE IF NOT EXISTS pending_device_resets (
+            mac        TEXT PRIMARY KEY,
+            created_at INTEGER NOT NULL)""")
+
         # Non-destructive image edit params — per base (legacy; obsoleted by playlist_entries).
         # Kept in DB for rollback; new code writes per-entry edits to playlist_entries instead.
         c.execute("""CREATE TABLE IF NOT EXISTS image_edits (
@@ -824,6 +829,84 @@ def get_device_owner_id(mac):
     except Exception as e:
         logger.error(f"get_device_owner_id({mac}): {e}")
         return None
+
+
+def queue_device_reset(mac):
+    mac = mac.lower()
+    try:
+        with managed_db() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO pending_device_resets (mac, created_at) VALUES (?,?)",
+                (mac, int(time.time())))
+            conn.commit()
+            return True
+    except Exception as e:
+        logger.error(f"queue_device_reset({mac}): {e}")
+        return False
+
+
+def is_pending_device_reset(mac):
+    mac = mac.lower()
+    try:
+        with managed_db() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM pending_device_resets WHERE mac=?", (mac,)).fetchone()
+            return row is not None
+    except Exception as e:
+        logger.error(f"is_pending_device_reset({mac}): {e}")
+        return False
+
+
+def clear_pending_device_reset(mac):
+    mac = mac.lower()
+    try:
+        with managed_db() as conn:
+            conn.execute("DELETE FROM pending_device_resets WHERE mac=?", (mac,))
+            conn.commit()
+            return True
+    except Exception as e:
+        logger.error(f"clear_pending_device_reset({mac}): {e}")
+        return False
+
+
+def delete_device(mac, queue_reset=False):
+    """Remove a device row, playlist assignment, battery history, and runtime state.
+    When queue_reset=True, records a pending remote factory-reset signal for the MAC."""
+    mac = mac.lower()
+    old_pid = get_device_playlist_id(mac)
+    removed = False
+    try:
+        with managed_db() as conn:
+            cur = conn.execute("DELETE FROM devices WHERE mac=?", (mac,))
+            removed = cur.rowcount > 0
+            conn.execute("DELETE FROM playlist_devices WHERE mac=?", (mac,))
+            conn.execute("DELETE FROM battery_history WHERE mac=?", (mac,))
+            if queue_reset:
+                conn.execute(
+                    "INSERT OR REPLACE INTO pending_device_resets (mac, created_at) VALUES (?,?)",
+                    (mac, int(time.time())))
+            else:
+                conn.execute("DELETE FROM pending_device_resets WHERE mac=?", (mac,))
+            conn.commit()
+    except Exception as e:
+        logger.error(f"delete_device({mac}): {e}")
+        return False
+
+    if old_pid is not None and not get_playlist_devices(old_pid):
+        clear_playlist_resolution(old_pid)
+
+    with state_lock:
+        state = load_state()
+        for key in ('last_seen', 'device_ips', 'device_images', 'redownload', 'device_indices'):
+            d = state.get(key)
+            if isinstance(d, dict):
+                d.pop(mac, None)
+        queued = state.get('queued_image')
+        if isinstance(queued, dict) and (queued.get('source') or '').lower() == mac:
+            state['queued_image'] = None
+        save_state(state)
+
+    return removed
 
 
 def update_device_fw_version(mac, fw_version):

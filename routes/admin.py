@@ -19,6 +19,7 @@ from db import (
     load_playlists, load_playlist, create_playlist, update_playlist, delete_playlist,
     get_playlist_images, add_playlist_image, remove_playlist_image, reorder_playlist_images,
     get_device_playlist_id, set_device_playlist, get_playlist_devices,
+    delete_device,
     get_device_active_entries,
     get_global_setting, set_global_setting,
     create_user, delete_user,
@@ -48,7 +49,7 @@ from image import (
     _default_landscape_crop_img, _default_portrait_crop_img, _crop_with_outfill,
     screen_size_for_profile, get_screen_types_for_playlist,
     entry_artifacts_ready, ratios_for_screen,
-    zip_cache_path,
+    zip_cache_path, invalidate_device_zip,
 )
 
 logger = logging.getLogger(__name__)
@@ -538,6 +539,20 @@ def device_playlist_assign():
 
     trigger_redownload(mac)
     return jsonify({'ok': True})
+
+
+@admin_bp.route('/device_delete', methods=['POST'])
+def device_delete():
+    data = request.get_json() or {}
+    mac  = (data.get('mac') or '').strip().lower()
+    if not mac:
+        return jsonify({'ok': False, 'error': 'mac required'}), 400
+    cfg = load_config()
+    if not any(d['mac'].lower() == mac for d in cfg.get('devices', [])):
+        return jsonify({'ok': False, 'error': 'device not found'}), 404
+    delete_device(mac, queue_reset=True)
+    invalidate_device_zip(mac)
+    return jsonify({'ok': True, 'reset_queued': True})
 
 
 # ---------------------------------------------------------------------------

@@ -1209,8 +1209,18 @@ function repairDevice(mac) {
         });
 }
 function removeDevice(btn, mac) {
-    const row = btn.closest('.device-row');
-    if(row) row.remove();
+    if(!confirm('Delete this frame? On its next check-in it will wipe its config and return to setup mode.')) return;
+    fetch('/admin/device_delete', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({mac})})
+        .then(r=>r.json()).then(d => {
+            if(d.ok) {
+                const row = btn.closest('.device-row');
+                if(row) row.remove();
+                toast('Frame deleted — reset queued for next check-in');
+            } else {
+                toast('Error: ' + (d.error || 'unknown'));
+            }
+        })
+        .catch(() => toast('Error deleting frame'));
 }
 
 // ---- Playlist management ----
