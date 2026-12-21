@@ -837,7 +837,7 @@ def queue_device_reset(mac):
         with managed_db() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO pending_device_resets (mac, created_at) VALUES (?,?)",
-                (mac, int(time.time())))
+                (mac, int(_time.time())))
             conn.commit()
             return True
     except Exception as e:
@@ -884,7 +884,7 @@ def delete_device(mac, queue_reset=False):
             if queue_reset:
                 conn.execute(
                     "INSERT OR REPLACE INTO pending_device_resets (mac, created_at) VALUES (?,?)",
-                    (mac, int(time.time())))
+                    (mac, int(_time.time())))
             else:
                 conn.execute("DELETE FROM pending_device_resets WHERE mac=?", (mac,))
             conn.commit()
