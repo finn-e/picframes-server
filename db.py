@@ -40,8 +40,20 @@ if not os.path.exists(DB_PATH) and os.path.exists(_legacy):
 
 state_lock = threading.Lock()
 
+# DATABASE_URL set -> PostgreSQL (pgcompat.py); unset -> the SQLite file above (tests, local dev).
+USE_PG = bool(os.environ.get('DATABASE_URL'))
+if USE_PG:
+    import pgcompat
+    IntegrityError = pgcompat.IntegrityError
+    OperationalError = pgcompat.OperationalError
+else:
+    IntegrityError = sqlite3.IntegrityError
+    OperationalError = sqlite3.OperationalError
+
 
 def get_db():
+    if USE_PG:
+        return pgcompat.connect()
     conn = sqlite3.connect(DB_PATH, timeout=10.0)
     conn.row_factory = sqlite3.Row
     return conn
@@ -71,7 +83,7 @@ def _get_owner_id(owner_id=None):
 def _col(conn, table, col, definition):
     try:
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {definition}")
-    except sqlite3.OperationalError:
+    except OperationalError:
         pass
 
 
@@ -91,7 +103,26 @@ def _generate_unique_friend_code(conn):
             return code
 
 
+def _init_pg():
+    """Fresh PostgreSQL database: create the final schema and seed the admin. Data from an
+    existing SQLite install comes over with migrate_sqlite_to_pg.py, not the legacy migrations."""
+    schema = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'schema_pg.sql')
+    with managed_db() as conn:
+        # Several gunicorn workers start at once: one at a time creates the schema.
+        raw = conn._raw  # plain psycopg: the schema file is several statements
+        raw.execute("SELECT pg_advisory_xact_lock(7201)")
+        with open(schema) as f:
+            raw.execute(f.read())
+        raw.commit()
+        pgcompat.clear_schema_cache()
+        raw.execute("SELECT pg_advisory_xact_lock(7201)")  # held until the migrations commit
+        _post_schema(conn, conn.cursor())
+        conn.commit()
+
+
 def init_db():
+    if USE_PG:
+        return _init_pg()
     with managed_db() as conn:
         c = conn.cursor()
 
@@ -253,38 +284,44 @@ def init_db():
 
         _col(conn, 'users', 'friend_code', 'TEXT DEFAULT NULL')
 
-        # Fix hw_profile: 13in3 board was incorrectly registered as EE04; it is EE02
-        conn.execute(
-            "UPDATE devices SET hw_profile='Seeed-EE02-Spectra6-13in3' WHERE hw_profile='Seeed-EE04-Spectra6-13in3'"
-        )
-        conn.commit()
+        _post_schema(conn, c)
 
-        # Backfill missing friend codes, and regen any old non-uppercase-alpha codes
-        import re as _re
-        _new_fmt = _re.compile(r'^[A-Z]{4}-[A-Z]{4}$')
-        rows = conn.execute("SELECT id, friend_code FROM users").fetchall()
-        for row in rows:
-            if not row['friend_code'] or not _new_fmt.match(row['friend_code']):
-                code = _generate_unique_friend_code(conn)
-                conn.execute("UPDATE users SET friend_code=? WHERE id=?", (code, row['id']))
-        conn.commit()
 
-        _seed_admin(conn, c)
+def _post_schema(conn, c):
+    """Data fix-ups and the guarded one-time migrations; shared by SQLite and PostgreSQL."""
+    # Fix hw_profile: 13in3 board was incorrectly registered as EE04; it is EE02
+    conn.execute(
+        "UPDATE devices SET hw_profile='Seeed-EE02-Spectra6-13in3' WHERE hw_profile='Seeed-EE04-Spectra6-13in3'"
+    )
+    conn.commit()
 
-        # One-time migration from legacy JSON files
-        c.execute("SELECT COUNT(*) FROM global_settings")
-        if c.fetchone()[0] == 0:
-            _migrate_legacy(conn, c)
+    # Backfill missing friend codes, and regen any old non-uppercase-alpha codes
+    import re as _re
+    _new_fmt = _re.compile(r'^[A-Z]{4}-[A-Z]{4}$')
+    rows = conn.execute("SELECT id, friend_code FROM users").fetchall()
+    for row in rows:
+        if not row['friend_code'] or not _new_fmt.match(row['friend_code']):
+            code = _generate_unique_friend_code(conn)
+            conn.execute("UPDATE users SET friend_code=? WHERE id=?", (code, row['id']))
+    conn.commit()
 
-        # One-time migration: create Default playlist from old global shuffle/sync/timer
-        c.execute("SELECT COUNT(*) FROM global_settings WHERE key='playlists_migrated'")
-        if c.fetchone()[0] == 0:
-            _migrate_playlists(conn, c)
+    _seed_admin(conn, c)
 
-        # One-time migration: backfill images table + playlist_entries from playlist_images
-        c.execute("SELECT COUNT(*) FROM global_settings WHERE key='entries_migration_done'")
-        if c.fetchone()[0] == 0:
-            _migrate_entries(conn, c)
+    # One-time migration from legacy JSON files
+    c.execute("SELECT COUNT(*) FROM global_settings")
+    if c.fetchone()[0] == 0:
+        _migrate_legacy(conn, c)
+
+    # One-time migration: create Default playlist from old global shuffle/sync/timer
+    c.execute("SELECT COUNT(*) FROM global_settings WHERE key='playlists_migrated'")
+    if c.fetchone()[0] == 0:
+        _migrate_playlists(conn, c)
+
+    # One-time migration: backfill images table + playlist_entries from playlist_images
+    c.execute("SELECT COUNT(*) FROM global_settings WHERE key='entries_migration_done'")
+    if c.fetchone()[0] == 0:
+        _migrate_entries(conn, c)
+
 
 
 def _migrate_legacy(conn, c):
@@ -470,7 +507,7 @@ def create_user(username, password, is_admin=False):
             uid = c.lastrowid
             conn.commit()
             return uid
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         return None
 
 
@@ -837,7 +874,7 @@ def queue_device_reset(mac):
         with managed_db() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO pending_device_resets (mac, created_at) VALUES (?,?)",
-                (mac, int(time.time())))
+                (mac, int(_time.time())))
             conn.commit()
             return True
     except Exception as e:
@@ -884,7 +921,7 @@ def delete_device(mac, queue_reset=False):
             if queue_reset:
                 conn.execute(
                     "INSERT OR REPLACE INTO pending_device_resets (mac, created_at) VALUES (?,?)",
-                    (mac, int(time.time())))
+                    (mac, int(_time.time())))
             else:
                 conn.execute("DELETE FROM pending_device_resets WHERE mac=?", (mac,))
             conn.commit()

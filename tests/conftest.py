@@ -24,6 +24,10 @@ os.environ['SHARE_DIR']      = os.path.join(_TMP_ROOT, 'share')
 os.environ['CONFIG_DIR']     = os.path.join(_TMP_ROOT, 'config')
 os.environ['SECRET_KEY']     = 'test-secret-key'
 os.environ['ADMIN_PASSWORD'] = 'admin'
+if os.environ.get('PICFRAMES_TEST_DATABASE_URL'):
+    os.environ['DATABASE_URL'] = os.environ['PICFRAMES_TEST_DATABASE_URL']
+else:
+    os.environ.pop('DATABASE_URL', None)
 
 # Make the server package importable when pytest is run from anywhere
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -43,7 +47,15 @@ def pytest_sessionfinish(session, exitstatus):
 @pytest.fixture(autouse=True)
 def fresh_db():
     """Full isolation per test: wipe DB + share dirs and re-init schema."""
-    if os.path.exists(db.DB_PATH):
+    if db.USE_PG:
+        import pgcompat
+        pgcompat.reset_pool()
+        import psycopg
+        with psycopg.connect(os.environ['DATABASE_URL'], autocommit=True) as c:
+            c.execute("DROP SCHEMA public CASCADE")
+            c.execute("CREATE SCHEMA public")
+        pgcompat.clear_schema_cache()
+    elif os.path.exists(db.DB_PATH):
         os.remove(db.DB_PATH)
     for d in (db.ORIGINALS_DIR, db.IMAGES_DIR):
         shutil.rmtree(d, ignore_errors=True)
