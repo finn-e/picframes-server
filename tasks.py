@@ -14,6 +14,9 @@ try:
         worker_prefetch_multiplier=1,
     )
     _CELERY_AVAILABLE = True
+    import celery_metrics
+    from celery import signals
+    celery_metrics.connect(signals)
 except ImportError:
     celery_app = None
     _CELERY_AVAILABLE = False
