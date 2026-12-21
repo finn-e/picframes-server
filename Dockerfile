@@ -36,7 +36,7 @@ RUN pip install --no-cache-dir /wheels/*.whl
 
 # Copy source code and firmware
 # Same image is used for both the Flask server and the Celery worker (different CMD)
-COPY app.py db.py tasks.py ./
+COPY app.py db.py tasks.py metrics.py gunicorn.conf.py ./
 COPY image/ ./image/
 COPY routes/ ./routes/
 COPY templates/ ./templates/
@@ -54,4 +54,6 @@ ENV SHARE_DIR=/share
 ENV CONFIG_DIR=/config
 ENV FIRMWARE_DIR=/app/firmware
 
-CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "2", "--timeout", "120", "app:app"]
+# Multiprocess metrics (2 workers): the directory is emptied by gunicorn.conf.py on every start.
+ENV PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus
+CMD ["gunicorn", "-c", "gunicorn.conf.py", "--bind", "0.0.0.0:8080", "--workers", "2", "--timeout", "120", "app:app"]

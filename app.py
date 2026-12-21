@@ -10,6 +10,7 @@ from flask import Flask, make_response, redirect, request, session, url_for
 from zeroconf import IPVersion, Zeroconf, ServiceInfo
 
 from db import init_db
+from metrics import init_metrics
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -27,6 +28,8 @@ def create_app():
     app.secret_key           = os.environ.get('SECRET_KEY', 'picframes_secret_session_key_12345')
     app.config['ADMIN_PASSWORD'] = ADMIN_PASSWORD
     app.config['SERVER_VERSION'] = EFFECTIVE_SERVER_VERSION
+
+    init_metrics(app)  # first, so it also times requests the auth gate redirects
 
     # Auth gate — runs before every request
     @app.before_request
