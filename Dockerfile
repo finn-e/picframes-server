@@ -36,7 +36,7 @@ RUN pip install --no-cache-dir /wheels/*.whl
 
 # Copy source code and firmware
 # Same image is used for both the Flask server and the Celery worker (different CMD)
-COPY app.py db.py tasks.py metrics.py celery_metrics.py gunicorn.conf.py ./
+COPY app.py db.py pgcompat.py schema_pg.sql migrate_sqlite_to_pg.py tasks.py metrics.py celery_metrics.py gunicorn.conf.py ./
 COPY image/ ./image/
 COPY routes/ ./routes/
 COPY templates/ ./templates/
