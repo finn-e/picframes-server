@@ -138,14 +138,6 @@ def no_github(monkeypatch):
     yield
 
 
-@pytest.fixture(autouse=True)
-def no_celery(monkeypatch):
-    """Run enqueue_entry_dither synchronously in tests (no Redis broker in CI)."""
-    import tasks as tasks_mod
-    monkeypatch.setattr(tasks_mod, '_CELERY_AVAILABLE', False)
-    yield
-
-
 # ------------------------------------------------------------------------------
 # Domain helpers
 # ------------------------------------------------------------------------------
