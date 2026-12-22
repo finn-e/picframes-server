@@ -44,15 +44,23 @@ fn linear_to_lab(r: f32, g: f32, b: f32) -> [f32; 3] {
     [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
 }
 
-/// Floyd-Steinberg dither (serpentine scan): quantise an HxWx3 f32 image to a 6-color palette.
+/// Perceptual Floyd-Steinberg dither: quantise an HxWx3 image to a 6-color palette.
 ///
-/// Faithfully ports image/pipeline.py::dither_floyd_steinberg, including:
-///   - orig-pixel pure-black / pure-white passthrough (checked before error diffusion)
-///   - L1 < 15 snap-to-black / snap-to-white shortcuts (on error-diffused value)
-///   - squared-Euclidean palette search with first-minimum tie-break (matches numpy argmin)
-///   - f32 error diffusion with 7/16, 3/16, 5/16, 1/16 weights in that order
+/// Algorithm (image/pipeline.py::dither_floyd_steinberg is the bit-identical Python fallback):
+///   - sRGB input (0..255) is converted to linear light (sRGB EOTF, 0.04045 threshold);
+///     error diffusion happens in linear light
+///   - serpentine scan: even rows left->right, odd rows right->left with a mirrored kernel
+///   - the diffused value is clamped to [0,1] per channel before matching, so accumulated
+///     error cannot run away
+///   - every pixel is matched (no black/white passthrough or snap shortcuts): nearest
+///     palette colour by squared distance in CIE Lab (D65), first-minimum tie-break
+///     (matches numpy argmin); palette linear/Lab values are precomputed once
+///   - error = clamped value - chosen palette colour (linear), diffused with 7/16, 3/16,
+///     5/16, 1/16 (forward, lower-behind, below, lower-forward)
+///   - all arithmetic is f32 with a fixed op order so Rust and numpy.float32 agree
+///   - output is the exact palette rows (as u8), not the linear values
 ///
-/// img_array : (H, W, 3) f32 array — pixel values in [0, 255]
+/// img_array : (H, W, 3) f32 array — sRGB pixel values in [0, 255]
 /// palette   : (N, 3)    f32 array — palette colors, same range
 /// returns   : (H, W, 3) u8 array — quantized image
 #[pyfunction]

@@ -46,6 +46,14 @@ def _linear_to_lab(lin):
 
 
 def dither_floyd_steinberg(img_array, palette):
+    """Perceptual serpentine Floyd-Steinberg dither of an (H, W, 3) sRGB 0-255 array.
+
+    Error is diffused in linear light (clamped to [0,1] per pixel); the nearest palette
+    colour is chosen by squared distance in CIE Lab (D65). Every pixel goes through the
+    search (no black/white shortcuts). Returns uint8 (H, W, 3) made of exact `palette`
+    rows. Uses the Rust extension when available; the pure-Python fallback below is
+    bit-identical (f32 arithmetic, same op order). Keep the two in sync.
+    """
     if _RUST_DITHER:
         return _dither_rs_impl(
             np.ascontiguousarray(img_array, dtype=np.float32),

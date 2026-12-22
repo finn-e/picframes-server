@@ -91,9 +91,11 @@ def logged_in(client):
 def fast_dither(monkeypatch):
     """The pure-Python Floyd-Steinberg dither takes ~14 s for an 800x480 frame,
     and every conversion resizes to 800x480 regardless of source size. Replace it
-    with a cheap nearest-palette quantisation everywhere it is referenced so
-    integration tests stay fast. The REAL dither is exercised in
-    test_convert.py::test_real_dither_tiny on a tiny array."""
+    with a cheap nearest-palette quantisation (plain RGB distance, no error diffusion,
+    unlike the real perceptual linear-light/Lab dither) everywhere it is referenced so
+    integration tests stay fast. The REAL dither is exercised in test_convert.py
+    (tiny/gradient arrays: test_real_dither_tiny, parity and white-region tests; those
+    import the real function at module level, before this fixture patches the names)."""
     import numpy as np
     import image as image_mod
     import image.pipeline as pipeline_mod

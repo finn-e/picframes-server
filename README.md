@@ -45,7 +45,9 @@ historical.)
 - `routes/api.py` — device-facing API
 - `routes/ui.py`, `routes/admin.py`, `templates/` — web dashboard
 - `image.py`, `converters/` — uploads stored as originals, converted to
-  6-color Floyd-Steinberg dithered assets (800×480 landscape / 480×800
+  6-color Floyd-Steinberg dithered assets (serpentine scan, error diffused in
+  linear light, palette matched in CIE Lab; Rust `dither_rs` with a bit-identical
+  Python fallback in `image/pipeline.py`) (800×480 landscape / 480×800
   portrait) and packed 4bpp `.bin` bitstreams for device download
 
 ## Device Registration & Auth
