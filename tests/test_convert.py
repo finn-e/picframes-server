@@ -202,3 +202,17 @@ def test_parity_extremes_and_gradient():
     for arr in cases:
         a = pl._dither_rs_impl(np.ascontiguousarray(arr), np.ascontiguousarray(PALETTE))
         assert np.array_equal(a, _python_dither(arr, PALETTE))
+
+
+def test_flat_white_beside_gradient_stays_white():
+    """With the black/white passthrough and L1 snaps gone, a flat 255 region (e.g.
+    letterbox outfill) next to a gradient must still come out solid white: error
+    diffused into it is clamped, and white is exactly representable."""
+    arr = np.full((20, 40, 3), 255, dtype=np.float32)
+    arr[:, :20] = _gradient(20, 20)
+    for out in (_python_dither(arr, PALETTE), dither_floyd_steinberg(arr, PALETTE)):
+        assert (out[:, 20:] == 255).all(), int((out[:, 20:] != 255).any(axis=2).sum())
+    # and the mirror layout (white on the left, serpentine runs both ways)
+    arr = arr[:, ::-1].copy()
+    for out in (_python_dither(arr, PALETTE), dither_floyd_steinberg(arr, PALETTE)):
+        assert (out[:, :20] == 255).all()

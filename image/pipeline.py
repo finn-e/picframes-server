@@ -25,25 +25,13 @@ def dither_floyd_steinberg(img_array, palette):
         )
     # Pure-Python fallback (used when dither_rs extension is not compiled)
     h, w, _ = img_array.shape
-    orig   = img_array.astype(np.float32)
     padded = np.pad(img_array, ((0, 1), (1, 1), (0, 0)), mode='edge').astype(np.float32)
     for y in range(h):
         # Serpentine scan: odd rows run right→left with the kernel mirrored.
         rev = (y % 2 == 1)
         for x in (range(w, 0, -1) if rev else range(1, w + 1)):
             fwd, back = (x - 1, x + 1) if rev else (x + 1, x - 1)
-            orig_val = orig[y, x - 1]
-            if np.all(orig_val == 0):
-                padded[y, x] = [0, 0, 0]; continue
-            if np.all(orig_val == 255):
-                padded[y, x] = [255, 255, 255]; continue
             old_val = np.clip(padded[y, x], 0, 255)  # bound accumulated error
-            l1_black = np.sum(np.abs(old_val - [0, 0, 0]))
-            l1_white = np.sum(np.abs(old_val - [255, 255, 255]))
-            if l1_black < 15:
-                padded[y, x] = [0, 0, 0]; continue
-            elif l1_white < 15:
-                padded[y, x] = [255, 255, 255]; continue
             diff = palette - old_val; dist = np.sum(diff ** 2, axis=1); idx = np.argmin(dist)
             new_val = palette[idx]; padded[y, x] = new_val; err = old_val - new_val
             padded[y,     fwd] += err * (7.0 / 16.0)

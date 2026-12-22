@@ -69,51 +69,11 @@ fn dither_floyd_steinberg<'py>(
             let x = if rev { w - i } else { i + 1 };
             let fwd = if rev { x - 1 } else { x + 1 };
             let back = if rev { x + 1 } else { x - 1 };
-            // orig_val: the ORIGINAL (un-diffused) pixel at img[y, x-1]
-            let ov_r = img[[y, x - 1, 0]];
-            let ov_g = img[[y, x - 1, 1]];
-            let ov_b = img[[y, x - 1, 2]];
-
-            // Pure black passthrough — checked on orig, not diffused value
-            if ov_r == 0.0 && ov_g == 0.0 && ov_b == 0.0 {
-                padded[pidx(y, x, 0)] = 0.0;
-                padded[pidx(y, x, 1)] = 0.0;
-                padded[pidx(y, x, 2)] = 0.0;
-                continue;
-            }
-
-            // Pure white passthrough
-            if ov_r == 255.0 && ov_g == 255.0 && ov_b == 255.0 {
-                padded[pidx(y, x, 0)] = 255.0;
-                padded[pidx(y, x, 1)] = 255.0;
-                padded[pidx(y, x, 2)] = 255.0;
-                continue;
-            }
-
             // old_val: the error-diffused value at padded[y, x]
             // clamped to [0,255] so accumulated error cannot run away
             let old_r = padded[pidx(y, x, 0)].clamp(0.0, 255.0);
             let old_g = padded[pidx(y, x, 1)].clamp(0.0, 255.0);
             let old_b = padded[pidx(y, x, 2)].clamp(0.0, 255.0);
-
-            // L1 snap to black
-            let l1_black = old_r.abs() + old_g.abs() + old_b.abs();
-            if l1_black < 15.0 {
-                padded[pidx(y, x, 0)] = 0.0;
-                padded[pidx(y, x, 1)] = 0.0;
-                padded[pidx(y, x, 2)] = 0.0;
-                continue;
-            }
-
-            // L1 snap to white
-            let l1_white =
-                (old_r - 255.0).abs() + (old_g - 255.0).abs() + (old_b - 255.0).abs();
-            if l1_white < 15.0 {
-                padded[pidx(y, x, 0)] = 255.0;
-                padded[pidx(y, x, 1)] = 255.0;
-                padded[pidx(y, x, 2)] = 255.0;
-                continue;
-            }
 
             // Nearest palette color: squared Euclidean, first-minimum (matches numpy argmin)
             let mut best_idx = 0usize;
