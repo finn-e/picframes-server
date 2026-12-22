@@ -2,7 +2,7 @@ use ndarray::Array3;
 use numpy::{IntoPyArray, PyReadonlyArray2, PyReadonlyArray3};
 use pyo3::prelude::*;
 
-/// Floyd-Steinberg dither: quantise an HxWx3 f32 image to a 6-color palette.
+/// Floyd-Steinberg dither (serpentine scan): quantise an HxWx3 f32 image to a 6-color palette.
 ///
 /// Faithfully ports image/pipeline.py::dither_floyd_steinberg, including:
 ///   - orig-pixel pure-black / pure-white passthrough (checked before error diffusion)
@@ -62,7 +62,13 @@ fn dither_floyd_steinberg<'py>(
 
     // Main dither loop — x ∈ [1, w] corresponds to image col x-1
     for y in 0..h {
-        for x in 1..=w {
+        // Serpentine scan: even rows left→right, odd rows right→left. On reversed rows the
+        // diffusion kernel is mirrored (forward neighbour is x-1, "behind" neighbour is x+1).
+        let rev = y % 2 == 1;
+        for i in 0..w {
+            let x = if rev { w - i } else { i + 1 };
+            let fwd = if rev { x - 1 } else { x + 1 };
+            let back = if rev { x + 1 } else { x - 1 };
             // orig_val: the ORIGINAL (un-diffused) pixel at img[y, x-1]
             let ov_r = img[[y, x - 1, 0]];
             let ov_g = img[[y, x - 1, 1]];
@@ -134,13 +140,13 @@ fn dither_floyd_steinberg<'py>(
             let err_g = old_g - new_g;
             let err_b = old_b - new_b;
 
-            // Diffuse error: right 7/16, lower-left 3/16, below 5/16, lower-right 1/16
+            // Diffuse error: forward 7/16, lower-behind 3/16, below 5/16, lower-forward 1/16
             for c in 0..3 {
                 let err = [err_r, err_g, err_b][c];
-                padded[pidx(y, x + 1, c)] += err * (7.0 / 16.0);
-                padded[pidx(y + 1, x - 1, c)] += err * (3.0 / 16.0);
+                padded[pidx(y, fwd, c)] += err * (7.0 / 16.0);
+                padded[pidx(y + 1, back, c)] += err * (3.0 / 16.0);
                 padded[pidx(y + 1, x, c)] += err * (5.0 / 16.0);
-                padded[pidx(y + 1, x + 1, c)] += err * (1.0 / 16.0);
+                padded[pidx(y + 1, fwd, c)] += err * (1.0 / 16.0);
             }
         }
     }

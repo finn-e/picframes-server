@@ -143,3 +143,37 @@ def test_real_dither_tiny():
     palette_set = {tuple(p) for p in PALETTE.astype(int)}
     for px in out.reshape(-1, 3):
         assert tuple(int(v) for v in px) in palette_set
+
+
+def _python_dither(arr, palette):
+    """Run the pure-Python fallback regardless of whether dither_rs is installed."""
+    import image.pipeline as pl
+    saved = pl._RUST_DITHER
+    pl._RUST_DITHER = False
+    try:
+        return pl.dither_floyd_steinberg(arr, palette)
+    finally:
+        pl._RUST_DITHER = saved
+
+
+def test_serpentine_rust_matches_python():
+    """Rust extension and Python fallback must agree (both scan serpentine)."""
+    import pytest
+    import image.pipeline as pl
+    if not pl._RUST_DITHER:
+        pytest.skip('dither_rs not built')
+    rng = np.random.default_rng(0)
+    arr = rng.integers(0, 256, size=(24, 31, 3)).astype(np.float32)
+    a = pl._dither_rs_impl(np.ascontiguousarray(arr), np.ascontiguousarray(PALETTE))
+    b = _python_dither(arr, PALETTE)
+    assert np.array_equal(a, b)
+
+
+def test_serpentine_is_not_left_to_right_only():
+    """A flat mid-gray must not give identical statistics-by-direction: row 1 is
+    not just row 0 shifted, i.e. odd rows really run right-to-left."""
+    arr = np.full((8, 40, 3), 128, dtype=np.float32)
+    out = _python_dither(arr, PALETTE)
+    assert tuple(out[0, 0]) in {tuple(p) for p in PALETTE.astype(int)}
+    # mirrored kernel => the pattern on row 1 differs from row 0
+    assert not np.array_equal(out[0], out[1])

@@ -28,7 +28,10 @@ def dither_floyd_steinberg(img_array, palette):
     orig   = img_array.astype(np.float32)
     padded = np.pad(img_array, ((0, 1), (1, 1), (0, 0)), mode='edge').astype(np.float32)
     for y in range(h):
-        for x in range(1, w + 1):
+        # Serpentine scan: odd rows run right→left with the kernel mirrored.
+        rev = (y % 2 == 1)
+        for x in (range(w, 0, -1) if rev else range(1, w + 1)):
+            fwd, back = (x - 1, x + 1) if rev else (x + 1, x - 1)
             orig_val = orig[y, x - 1]
             if np.all(orig_val == 0):
                 padded[y, x] = [0, 0, 0]; continue
@@ -43,10 +46,10 @@ def dither_floyd_steinberg(img_array, palette):
                 padded[y, x] = [255, 255, 255]; continue
             diff = palette - old_val; dist = np.sum(diff ** 2, axis=1); idx = np.argmin(dist)
             new_val = palette[idx]; padded[y, x] = new_val; err = old_val - new_val
-            padded[y,     x + 1] += err * (7.0 / 16.0)
-            padded[y + 1, x - 1] += err * (3.0 / 16.0)
+            padded[y,     fwd] += err * (7.0 / 16.0)
+            padded[y + 1, back] += err * (3.0 / 16.0)
             padded[y + 1, x    ] += err * (5.0 / 16.0)
-            padded[y + 1, x + 1] += err * (1.0 / 16.0)
+            padded[y + 1, fwd] += err * (1.0 / 16.0)
     return padded[0:h, 1:w+1].astype(np.uint8)
 
 
