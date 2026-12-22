@@ -91,9 +91,10 @@ fn dither_floyd_steinberg<'py>(
             }
 
             // old_val: the error-diffused value at padded[y, x]
-            let old_r = padded[pidx(y, x, 0)];
-            let old_g = padded[pidx(y, x, 1)];
-            let old_b = padded[pidx(y, x, 2)];
+            // clamped to [0,255] so accumulated error cannot run away
+            let old_r = padded[pidx(y, x, 0)].clamp(0.0, 255.0);
+            let old_g = padded[pidx(y, x, 1)].clamp(0.0, 255.0);
+            let old_b = padded[pidx(y, x, 2)].clamp(0.0, 255.0);
 
             // L1 snap to black
             let l1_black = old_r.abs() + old_g.abs() + old_b.abs();

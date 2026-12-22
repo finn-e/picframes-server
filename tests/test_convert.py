@@ -146,12 +146,14 @@ def test_real_dither_tiny():
 
 
 def _python_dither(arr, palette):
-    """Run the pure-Python fallback regardless of whether dither_rs is installed."""
+    """Run the pure-Python fallback regardless of whether dither_rs is installed.
+    Uses the module-level (real) dither_floyd_steinberg imported at collection time:
+    the autouse fast_dither fixture replaces pl.dither_floyd_steinberg with a fake."""
     import image.pipeline as pl
     saved = pl._RUST_DITHER
     pl._RUST_DITHER = False
     try:
-        return pl.dither_floyd_steinberg(arr, palette)
+        return dither_floyd_steinberg(arr, palette)
     finally:
         pl._RUST_DITHER = saved
 
@@ -177,3 +179,26 @@ def test_serpentine_is_not_left_to_right_only():
     assert tuple(out[0, 0]) in {tuple(p) for p in PALETTE.astype(int)}
     # mirrored kernel => the pattern on row 1 differs from row 0
     assert not np.array_equal(out[0], out[1])
+
+
+def _gradient(h=40, w=60):
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    return np.stack([xx / (w - 1) * 255, yy / (h - 1) * 255,
+                     (xx + yy) / (w + h - 2) * 255], axis=2).astype(np.float32)
+
+
+def test_parity_extremes_and_gradient():
+    """Rust == Python exactly on saturated-edge images (stress the diffusion clamp)
+    and on a smooth gradient."""
+    import pytest
+    import image.pipeline as pl
+    if not pl._RUST_DITHER:
+        pytest.skip('dither_rs not built')
+    rng = np.random.default_rng(1)
+    cases = [
+        rng.choice([0, 1, 254, 255], size=(20, 25, 3)).astype(np.float32),
+        _gradient(),
+    ]
+    for arr in cases:
+        a = pl._dither_rs_impl(np.ascontiguousarray(arr), np.ascontiguousarray(PALETTE))
+        assert np.array_equal(a, _python_dither(arr, PALETTE))

@@ -37,7 +37,7 @@ def dither_floyd_steinberg(img_array, palette):
                 padded[y, x] = [0, 0, 0]; continue
             if np.all(orig_val == 255):
                 padded[y, x] = [255, 255, 255]; continue
-            old_val = padded[y, x].copy()
+            old_val = np.clip(padded[y, x], 0, 255)  # bound accumulated error
             l1_black = np.sum(np.abs(old_val - [0, 0, 0]))
             l1_white = np.sum(np.abs(old_val - [255, 255, 255]))
             if l1_black < 15:
