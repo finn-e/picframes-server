@@ -216,3 +216,38 @@ def test_flat_white_beside_gradient_stays_white():
     arr = arr[:, ::-1].copy()
     for out in (_python_dither(arr, PALETTE), dither_floyd_steinberg(arr, PALETTE)):
         assert (out[:, :20] == 255).all()
+
+
+def test_output_is_exact_palette_rows_uint8():
+    """Matching/diffusion run in linear light + Lab, but the output must still be the
+    exact PALETTE rows as uint8 (the .bin pipeline depends on it), even for
+    non-integer and out-of-range input."""
+    rng = np.random.default_rng(3)
+    arr = (rng.random((16, 20, 3)) * 300 - 20).astype(np.float32)  # includes <0 and >255
+    palette_set = {tuple(p) for p in PALETTE.astype(int)}
+    for out in (_python_dither(arr, PALETTE), dither_floyd_steinberg(arr, PALETTE)):
+        assert out.dtype == np.uint8 and out.shape == arr.shape
+        assert {tuple(int(v) for v in px) for px in out.reshape(-1, 3)} <= palette_set
+
+
+def test_perceptual_parity_rust_vs_python():
+    """Rust (f32, libm powf/cbrtf) and Python (np.float32, same formulas and op order)
+    are expected to be bit-identical, and are on gradients. Random data is compared via
+    an agreement fraction >= 99.9%, because numpy's vectorised float32 power/cbrt may
+    legally differ from libm by an ulp on some CPUs/builds, which could flip a near-tie
+    palette choice (and then diffusion diverges locally)."""
+    import pytest
+    import image.pipeline as pl
+    if not pl._RUST_DITHER:
+        pytest.skip('dither_rs not built')
+
+    def rust(a):
+        return pl._dither_rs_impl(np.ascontiguousarray(a), np.ascontiguousarray(PALETTE))
+
+    g = _gradient(48, 64)
+    assert np.array_equal(rust(g), _python_dither(g, PALETTE))
+
+    rng = np.random.default_rng(7)
+    arr = rng.random((40, 50, 3)).astype(np.float32) * 255
+    agree = (rust(arr) == _python_dither(arr, PALETTE)).all(axis=2).mean()
+    assert agree >= 0.999, agree

@@ -2,6 +2,48 @@ use ndarray::Array3;
 use numpy::{IntoPyArray, PyReadonlyArray2, PyReadonlyArray3};
 use pyo3::prelude::*;
 
+// ---- perceptual colour helpers (f32; mirrored op-for-op in image/pipeline.py) ----
+
+const LAB_EPS: f32 = 216.0 / 24389.0;
+const LAB_KAPPA: f32 = 24389.0 / 27.0;
+// sRGB -> XYZ (D65), rows X, Y, Z
+const M: [[f32; 3]; 3] = [
+    [0.4124564, 0.3575761, 0.1804375],
+    [0.2126729, 0.7151522, 0.0721750],
+    [0.0193339, 0.1191920, 0.9503041],
+];
+// D65 reference white
+const WHITE: [f32; 3] = [0.95047, 1.0, 1.08883];
+
+/// sRGB 0..255 -> linear 0..1 (sRGB EOTF, 0.04045 threshold); input clamped to [0, 255].
+fn srgb_to_linear(v: f32) -> f32 {
+    let c = v.clamp(0.0, 255.0) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn lab_f(t: f32) -> f32 {
+    if t > LAB_EPS {
+        t.cbrt()
+    } else {
+        (LAB_KAPPA * t + 16.0) / 116.0
+    }
+}
+
+/// linear RGB (0..1) -> CIE Lab (D65)
+fn linear_to_lab(r: f32, g: f32, b: f32) -> [f32; 3] {
+    let x = M[0][0] * r + M[0][1] * g + M[0][2] * b;
+    let y = M[1][0] * r + M[1][1] * g + M[1][2] * b;
+    let z = M[2][0] * r + M[2][1] * g + M[2][2] * b;
+    let fx = lab_f(x / WHITE[0]);
+    let fy = lab_f(y / WHITE[1]);
+    let fz = lab_f(z / WHITE[2]);
+    [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+}
+
 /// Floyd-Steinberg dither (serpentine scan): quantise an HxWx3 f32 image to a 6-color palette.
 ///
 /// Faithfully ports image/pipeline.py::dither_floyd_steinberg, including:
@@ -31,6 +73,16 @@ fn dither_floyd_steinberg<'py>(
         .map(|i| [pal[[i, 0]], pal[[i, 1]], pal[[i, 2]]])
         .collect();
 
+    // Palette in linear light (diffusion space) and in Lab (matching space), once.
+    let pal_lin: Vec<[f32; 3]> = pal_data
+        .iter()
+        .map(|p| [srgb_to_linear(p[0]), srgb_to_linear(p[1]), srgb_to_linear(p[2])])
+        .collect();
+    let pal_lab: Vec<[f32; 3]> = pal_lin
+        .iter()
+        .map(|p| linear_to_lab(p[0], p[1], p[2]))
+        .collect();
+
     // padded: (h+1) × (w+2) × 3  — mirrors numpy.pad(img, ((0,1),(1,1),(0,0)), 'edge')
     // Layout: col 0 = left edge, cols 1..=w = image, col w+1 = right edge
     //         row h  = bottom edge copy
@@ -44,13 +96,13 @@ fn dither_floyd_steinberg<'py>(
     for y in 0..h {
         for c in 0..3 {
             // left-edge pad: copy col 0
-            padded[pidx(y, 0, c)] = img[[y, 0, c]];
+            padded[pidx(y, 0, c)] = srgb_to_linear(img[[y, 0, c]]);
             // main image content (shifted right by 1)
             for x in 0..w {
-                padded[pidx(y, x + 1, c)] = img[[y, x, c]];
+                padded[pidx(y, x + 1, c)] = srgb_to_linear(img[[y, x, c]]);
             }
             // right-edge pad: copy last col
-            padded[pidx(y, w + 1, c)] = img[[y, w - 1, c]];
+            padded[pidx(y, w + 1, c)] = srgb_to_linear(img[[y, w - 1, c]]);
         }
     }
     // Bottom-edge pad: copy row h-1 into row h
@@ -59,6 +111,8 @@ fn dither_floyd_steinberg<'py>(
             padded[pidx(h, x, c)] = padded[pidx(h - 1, x, c)];
         }
     }
+
+    let mut idx_map = vec![0usize; h * w];
 
     // Main dither loop — x ∈ [1, w] corresponds to image col x-1
     for y in 0..h {
@@ -69,33 +123,32 @@ fn dither_floyd_steinberg<'py>(
             let x = if rev { w - i } else { i + 1 };
             let fwd = if rev { x - 1 } else { x + 1 };
             let back = if rev { x + 1 } else { x - 1 };
-            // old_val: the error-diffused value at padded[y, x]
-            // clamped to [0,255] so accumulated error cannot run away
-            let old_r = padded[pidx(y, x, 0)].clamp(0.0, 255.0);
-            let old_g = padded[pidx(y, x, 1)].clamp(0.0, 255.0);
-            let old_b = padded[pidx(y, x, 2)].clamp(0.0, 255.0);
+            // old_val: the error-diffused value (linear light), clamped to [0,1]
+            // so accumulated error cannot run away
+            let old_r = padded[pidx(y, x, 0)].clamp(0.0, 1.0);
+            let old_g = padded[pidx(y, x, 1)].clamp(0.0, 1.0);
+            let old_b = padded[pidx(y, x, 2)].clamp(0.0, 1.0);
 
-            // Nearest palette color: squared Euclidean, first-minimum (matches numpy argmin)
+            // Nearest palette colour: squared distance in Lab, first-minimum
+            // (strict <, matches numpy argmin)
+            let lab = linear_to_lab(old_r, old_g, old_b);
             let mut best_idx = 0usize;
             let mut best_dist = f32::INFINITY;
-            for (i, p) in pal_data.iter().enumerate() {
-                let dr = p[0] - old_r;
-                let dg = p[1] - old_g;
-                let db = p[2] - old_b;
-                let dist = dr * dr + dg * dg + db * db;
+            for (i, p) in pal_lab.iter().enumerate() {
+                let dl = p[0] - lab[0];
+                let da = p[1] - lab[1];
+                let db = p[2] - lab[2];
+                let dist = dl * dl + da * da + db * db;
                 if dist < best_dist {
                     best_dist = dist;
                     best_idx = i;
                 }
             }
+            idx_map[y * w + (x - 1)] = best_idx;
 
-            let new_r = pal_data[best_idx][0];
-            let new_g = pal_data[best_idx][1];
-            let new_b = pal_data[best_idx][2];
-
-            padded[pidx(y, x, 0)] = new_r;
-            padded[pidx(y, x, 1)] = new_g;
-            padded[pidx(y, x, 2)] = new_b;
+            let new_r = pal_lin[best_idx][0];
+            let new_g = pal_lin[best_idx][1];
+            let new_b = pal_lin[best_idx][2];
 
             let err_r = old_r - new_r;
             let err_g = old_g - new_g;
@@ -112,13 +165,13 @@ fn dither_floyd_steinberg<'py>(
         }
     }
 
-    // Extract result: padded[0:h, 1:w+1] → (h, w, 3) u8
+    // Output: the exact palette rows (as given, u8) for each chosen index
     let mut result = Array3::<u8>::zeros((h, w, 3));
     for y in 0..h {
         for x in 0..w {
+            let i = idx_map[y * w + x];
             for c in 0..3 {
-                let v = padded[pidx(y, x + 1, c)];
-                result[[y, x, c]] = v.clamp(0.0, 255.0) as u8;
+                result[[y, x, c]] = pal[[i, c]].clamp(0.0, 255.0) as u8;
             }
         }
     }

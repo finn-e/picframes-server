@@ -17,28 +17,65 @@ PALETTE = np.array([
 ], dtype=np.float32)
 
 
+_F = np.float32
+_LAB_EPS = _F(216.0) / _F(24389.0)
+_LAB_KAPPA = _F(24389.0) / _F(27.0)
+_M = np.array([[0.4124564, 0.3575761, 0.1804375],
+               [0.2126729, 0.7151522, 0.0721750],
+               [0.0193339, 0.1191920, 0.9503041]], dtype=np.float32)
+_WHITE = np.array([0.95047, 1.0, 1.08883], dtype=np.float32)
+
+
+def _srgb_to_linear(v):
+    """sRGB 0..255 -> linear 0..1 (f32 throughout, mirrors dither_rs)."""
+    c = np.clip(np.asarray(v, dtype=np.float32), _F(0), _F(255)) / _F(255)
+    lo = c / _F(12.92)
+    hi = np.power((c + _F(0.055)) / _F(1.055), _F(2.4))
+    return np.where(c <= _F(0.04045), lo, hi).astype(np.float32)
+
+
+def _linear_to_lab(lin):
+    """Linear RGB (..., 3) -> CIE Lab D65 (..., 3), same f32 op order as dither_rs."""
+    r, g, b = lin[..., 0], lin[..., 1], lin[..., 2]
+    xyz = np.stack([_M[i, 0] * r + _M[i, 1] * g + _M[i, 2] * b for i in range(3)], axis=-1)
+    t = xyz / _WHITE
+    f = np.where(t > _LAB_EPS, np.cbrt(t), (_LAB_KAPPA * t + _F(16)) / _F(116)).astype(np.float32)
+    fx, fy, fz = f[..., 0], f[..., 1], f[..., 2]
+    return np.stack([_F(116) * fy - _F(16), _F(500) * (fx - fy), _F(200) * (fy - fz)],
+                    axis=-1).astype(np.float32)
+
+
 def dither_floyd_steinberg(img_array, palette):
     if _RUST_DITHER:
         return _dither_rs_impl(
             np.ascontiguousarray(img_array, dtype=np.float32),
             np.ascontiguousarray(palette, dtype=np.float32),
         )
-    # Pure-Python fallback (used when dither_rs extension is not compiled)
+    # Pure-Python fallback (used when dither_rs extension is not compiled); must stay
+    # bit-identical to dither_rs/src/lib.rs.
     h, w, _ = img_array.shape
-    padded = np.pad(img_array, ((0, 1), (1, 1), (0, 0)), mode='edge').astype(np.float32)
+    palette = np.asarray(palette, dtype=np.float32)
+    pal_lin = _srgb_to_linear(palette)
+    pal_lab = _linear_to_lab(pal_lin)
+    pal_u8 = np.clip(palette, 0, 255).astype(np.uint8)
+    padded = _srgb_to_linear(np.pad(img_array, ((0, 1), (1, 1), (0, 0)), mode='edge'))
+    idx_map = np.zeros((h, w), dtype=np.intp)
     for y in range(h):
         # Serpentine scan: odd rows run right→left with the kernel mirrored.
         rev = (y % 2 == 1)
         for x in (range(w, 0, -1) if rev else range(1, w + 1)):
             fwd, back = (x - 1, x + 1) if rev else (x + 1, x - 1)
-            old_val = np.clip(padded[y, x], 0, 255)  # bound accumulated error
-            diff = palette - old_val; dist = np.sum(diff ** 2, axis=1); idx = np.argmin(dist)
-            new_val = palette[idx]; padded[y, x] = new_val; err = old_val - new_val
+            old_val = np.clip(padded[y, x], 0, 1)  # bound accumulated error
+            d = pal_lab - _linear_to_lab(old_val)
+            d = d * d
+            idx = int(np.argmin((d[:, 0] + d[:, 1]) + d[:, 2]))
+            idx_map[y, x - 1] = idx
+            err = old_val - pal_lin[idx]
             padded[y,     fwd] += err * (7.0 / 16.0)
             padded[y + 1, back] += err * (3.0 / 16.0)
             padded[y + 1, x    ] += err * (5.0 / 16.0)
             padded[y + 1, fwd] += err * (1.0 / 16.0)
-    return padded[0:h, 1:w+1].astype(np.uint8)
+    return pal_u8[idx_map]
 
 
 def apply_color_adjustments(img, hue_shift=0.0, saturation=1.0, value_adj=1.0,
